@@ -1,0 +1,58 @@
+diff --git a/ExplorerTAP/XamlBlurBrush.cpp b/ExplorerTAP/XamlBlurBrush.cpp
+index a09edbc..a4c4624 100644
+--- a/ExplorerTAP/XamlBlurBrush.cpp
++++ b/ExplorerTAP/XamlBlurBrush.cpp
+@@ -2,6 +2,7 @@
+ #include "effects/CompositeEffect.h"
+ #include "effects/FloodEffect.h"
+ #include "effects/GaussianBlurEffect.h"
++#include <winrt/Windows.Foundation.Collections.h>
+ 
+ XamlBlurBrush::XamlBlurBrush(wuc::Compositor compositor, float blurAmount, wfn::float4 tint) :
+ 	m_compositor(std::move(compositor)),
+@@ -27,11 +28,41 @@ void XamlBlurBrush::OnConnected()
+ 		compositeEffect->Sources.push_back(*floodEffect);
+ 		compositeEffect->Mode = D2D1_COMPOSITE_MODE_SOURCE_OVER;
+ 
+-		auto factory = m_compositor.CreateEffectFactory(*compositeEffect);
+-		auto blurBrush = factory.CreateBrush();
+-		blurBrush.SetSourceParameter(L"backdrop", backdropBrush);
++		// Fade the blur in from the top edge so there is no hard line against the content behind the taskbar:
++		// fully transparent at the top, fully blurred at the bottom, eased in between. Done inside the effect
++		// graph (destination-in keeps the blur only where the gradient is opaque), because a backdrop blur
++		// wrapped in a CompositionMaskBrush renders nothing.
++		auto fadeEffect = winrt::make_self<CompositeEffect>();
++		fadeEffect->Name(L"FadeEffect");   // effect names must be unique within one graph
++		fadeEffect->Sources.push_back(*compositeEffect);
++		fadeEffect->Sources.push_back(wuc::CompositionEffectSourceParameter(L"fade"));
++		fadeEffect->Mode = D2D1_COMPOSITE_MODE_DESTINATION_IN;
+ 
+-		CompositionBrush(blurBrush);
++		auto fade = m_compositor.CreateLinearGradientBrush();
++		fade.StartPoint({ 0.0f, 0.0f });
++		fade.EndPoint({ 0.0f, 1.0f });
++		constexpr float stops[][2] = { { 0.0f, 0.0f }, { 0.25f, 0.18f }, { 0.5f, 0.5f }, { 0.75f, 0.82f }, { 1.0f, 1.0f } };
++		for (const auto &[offset, alpha] : stops)
++		{
++			fade.ColorStops().Append(m_compositor.CreateColorGradientStop(offset, { static_cast<uint8_t>(alpha * 255.0f), 255, 255, 255 }));
++		}
++
++		try
++		{
++			auto factory = m_compositor.CreateEffectFactory(*fadeEffect);
++			auto blurBrush = factory.CreateBrush();
++			blurBrush.SetSourceParameter(L"backdrop", backdropBrush);
++			blurBrush.SetSourceParameter(L"fade", fade);
++			CompositionBrush(blurBrush);
++		}
++		catch (const winrt::hresult_error &)
++		{
++			// Fall back to the plain blur so the taskbar never ends up with no effect at all.
++			auto factory = m_compositor.CreateEffectFactory(*compositeEffect);
++			auto blurBrush = factory.CreateBrush();
++			blurBrush.SetSourceParameter(L"backdrop", backdropBrush);
++			CompositionBrush(blurBrush);
++		}
+ 	}
+ }
+ 
