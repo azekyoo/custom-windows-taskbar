@@ -7,7 +7,11 @@ like auto-hide's layout without the hiding.
 - Re-applies when Explorer resets it (display change, settings change, Explorer restart, plus a 3 s check).
 - Already-maximized windows are stretched to the new size.
 - Left click on the tray icon toggles on/off, e.g. to reach a button hidden under the taskbar.
-- Right click: Overlay taskbar / Start with Windows / Exit.
+- **Cut to icons** (right-click menu): shrinks the taskbar to rounded islands around Start + apps and around the
+  tray + clock. Outside the islands the taskbar neither draws nor takes clicks, so whatever is behind it is visible
+  and clickable. Icon positions come from UI Automation and are re-read every second; the shape (`SetWindowRgn`)
+  is only re-applied when they change. Turning it off, turning the overlay off or exiting restores the full taskbar.
+- Right click: Overlay taskbar / Cut to icons / Start with Windows / Exit.
 - Off or Exit restores the previous auto-hide setting.
 - Icon: thin monochrome screen outline in Windows 11 tray style. White on a dark taskbar, black on a light one,
   dimmed when off.

@@ -37,7 +37,9 @@ TranslucentTB then blurs what is behind the taskbar, fading in so the page above
 
 ## Good to know
 
-- **A button hidden under the taskbar:** left-click the TaskbarOverlay icon to turn it off, click the button, then
+- **Cut to icons** (TaskbarOverlay right-click menu): the taskbar shrinks to two rounded islands, Start + apps and
+  tray + clock. The rest of the strip is see-through and clickable. The blur then only shows behind the islands.
+- **A button hidden under an island:** left-click the TaskbarOverlay icon to turn it off, click the button, then
   click the icon again.
 - **Tray-app popups:** a popup positioned with `Screen.WorkingArea` will now open over the taskbar, because the work
   area is the full screen. Position it against the taskbar's real top edge instead (find the `Shell_TrayWnd` /

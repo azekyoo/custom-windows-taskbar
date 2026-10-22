@@ -6,4 +6,5 @@ cd /d "%~dp0"
 if not exist bin mkdir bin
 "%FW%\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /out:bin\TaskbarOverlay.exe ^
   /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
+  /r:"%FW%\WPF\UIAutomationClient.dll" /r:"%FW%\WPF\UIAutomationTypes.dll" /r:"%FW%\WPF\WindowsBase.dll" ^
   src\TaskbarOverlay.cs

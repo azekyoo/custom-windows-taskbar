@@ -9,6 +9,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Automation;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -19,11 +20,13 @@ static class TaskbarOverlay
     static readonly string ConfigDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TaskbarOverlay");
     static readonly string OffFile = Path.Combine(ConfigDir, "off");                  // exists = overlay disabled
     static readonly string PrevStateFile = Path.Combine(ConfigDir, "prev-appbar-state"); // taskbar state before we took over
+    static readonly string CutFile = Path.Combine(ConfigDir, "cut");                  // exists = cut taskbar to its icons
 
     static NotifyIcon tray;
     static Icon onIcon, offIcon;
-    static System.Windows.Forms.Timer reapply, poll;
-    static bool enabled;
+    static System.Windows.Forms.Timer reapply, poll, cutPoll;
+    static bool enabled, cut;
+    static readonly Dictionary<IntPtr, string> cutShapes = new Dictionary<IntPtr, string>();   // taskbar -> islands last applied
 
     [STAThread]
     static void Main(string[] args)
@@ -53,12 +56,14 @@ static class TaskbarOverlay
 
         var menu = new ContextMenuStrip();
         var toggleItem = new ToolStripMenuItem("Overlay taskbar", null, (s, e) => SetEnabled(!enabled));
+        var cutItem = new ToolStripMenuItem("Cut to icons", null, (s, e) => SetCut(!cut));
         var startupItem = new ToolStripMenuItem("Start with Windows", null, (s, e) => SetStartup(!IsStartup()));
         menu.Items.Add(toggleItem);
+        menu.Items.Add(cutItem);
         menu.Items.Add(startupItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Exit", null, (s, e) => Quit()));
-        menu.Opening += (s, e) => { toggleItem.Checked = enabled; startupItem.Checked = IsStartup(); };
+        menu.Opening += (s, e) => { toggleItem.Checked = enabled; cutItem.Checked = cut; startupItem.Checked = IsStartup(); };
 
         tray = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) SetEnabled(!enabled); };
@@ -78,9 +83,14 @@ static class TaskbarOverlay
         poll = new System.Windows.Forms.Timer { Interval = 3000 };
         poll.Tick += (s, e) => { if (enabled) Apply(); };
 
+        // Icons come and go as apps open and close, so the cut is re-read every second (only re-applied on change).
+        cutPoll = new System.Windows.Forms.Timer { Interval = 1000 };
+        cutPoll.Tick += (s, e) => { if (enabled && cut) ApplyCut(); };
+
         var listener = new Listener();
         listener.Changed += () => { reapply.Stop(); reapply.Start(); };
 
+        cut = File.Exists(CutFile);
         SetEnabled(!File.Exists(OffFile));
         Application.Run();
         GC.KeepAlive(mutex);
@@ -102,10 +112,13 @@ static class TaskbarOverlay
                 File.WriteAllText(PrevStateFile, GetAppBarState().ToString());
             Apply();
             poll.Start();
+            if (cut) { ApplyCut(); cutPoll.Start(); }
         }
         else
         {
             poll.Stop();
+            cutPoll.Stop();
+            RemoveCut();
             Restore();
         }
         tray.Icon = on ? onIcon : offIcon;
@@ -155,8 +168,106 @@ static class TaskbarOverlay
         SetAppBarState(prev);
     }
 
+    static void SetCut(bool on)
+    {
+        cut = on;
+        try
+        {
+            if (on) File.WriteAllText(CutFile, "");
+            else File.Delete(CutFile);
+        }
+        catch { }
+
+        if (on && enabled) { ApplyCut(); cutPoll.Start(); }
+        else { cutPoll.Stop(); RemoveCut(); }
+    }
+
+    // Shrink each taskbar window to rounded islands around its buttons (Start + apps, tray + clock). Outside the
+    // islands the taskbar neither draws nor takes clicks, so windows behind it are visible and clickable there.
+    static void ApplyCut()
+    {
+        foreach (var bar in Taskbars())
+        {
+            RECT win;
+            if (!GetWindowRect(bar, out win)) continue;
+            int height = win.Bottom - win.Top;
+
+            var buttons = new List<System.Windows.Rect>();
+            try
+            {
+                var root = AutomationElement.FromHandle(bar);
+                var found = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                foreach (AutomationElement b in found)
+                {
+                    var r = b.Current.BoundingRectangle;
+                    if (!r.IsEmpty && r.Width > 0) buttons.Add(r);
+                }
+            }
+            catch { }   // Explorer restarting or busy: try again next tick
+
+            if (buttons.Count == 0) { RemoveCutFrom(bar); continue; }   // never leave a taskbar cut with nothing in it
+
+            // Neighbours closer than the bar height belong to the same island.
+            buttons.Sort((a, b) => a.Left.CompareTo(b.Left));
+            var islands = new List<int[]>();
+            foreach (var r in buttons)
+            {
+                int l = (int)r.Left - win.Left, rt = (int)r.Right - win.Left;
+                var last = islands.Count > 0 ? islands[islands.Count - 1] : null;
+                if (last != null && l - last[1] < height) last[1] = Math.Max(last[1], rt);
+                else islands.Add(new[] { l, rt });
+            }
+
+            string shape = string.Join(";", islands.ConvertAll(i => i[0] + "-" + i[1])) + "@" + height;
+            string applied;
+            if (cutShapes.TryGetValue(bar, out applied) && applied == shape && HasRegion(bar)) continue;
+
+            int radius = height / 3;
+            IntPtr region = CreateRectRgn(0, 0, 0, 0);
+            foreach (var i in islands)
+            {
+                IntPtr part = CreateRoundRectRgn(i[0], 0, i[1] + 1, height + 1, radius, radius);
+                CombineRgn(region, region, part, RGN_OR);
+                DeleteObject(part);
+            }
+            if (SetWindowRgn(bar, region, true) != 0) cutShapes[bar] = shape;   // Windows owns the region now
+            else DeleteObject(region);
+        }
+    }
+
+    static void RemoveCut()
+    {
+        foreach (var bar in Taskbars()) RemoveCutFrom(bar);
+        cutShapes.Clear();
+    }
+
+    static void RemoveCutFrom(IntPtr bar)
+    {
+        if (HasRegion(bar)) SetWindowRgn(bar, IntPtr.Zero, true);
+        cutShapes.Remove(bar);
+    }
+
+    static bool HasRegion(IntPtr wnd)
+    {
+        IntPtr probe = CreateRectRgn(0, 0, 0, 0);
+        bool has = GetWindowRgn(wnd, probe) != 0 /* ERROR = no region */;
+        DeleteObject(probe);
+        return has;
+    }
+
+    static List<IntPtr> Taskbars()
+    {
+        var list = new List<IntPtr>();
+        foreach (var cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
+            for (var h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, cls, null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, cls, null))
+                list.Add(h);
+        return list;
+    }
+
     static void Quit()
     {
+        cutPoll.Stop();
+        RemoveCut();
         if (enabled) { poll.Stop(); Restore(); }   // leave the off-file untouched so the next start resumes
         tray.Visible = false;
         Application.Exit();
@@ -287,6 +398,14 @@ static class TaskbarOverlay
     delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdc, ref RECT rc, IntPtr data);
     delegate bool WindowEnumProc(IntPtr hWnd, IntPtr data);
 
+    const int RGN_OR = 2;
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hWnd, IntPtr rgn, bool redraw);
+    [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr hWnd, IntPtr rgn);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
+    [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dest, IntPtr a, IntPtr b, int mode);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowEnumProc proc, IntPtr data);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hWnd);
