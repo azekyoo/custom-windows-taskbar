@@ -3,7 +3,8 @@
 Makes TranslucentTB's **blur** fade in from the top of the taskbar: no blur at the top edge, full blur at the bottom,
 eased in between. No more hard line where the page meets the taskbar.
 
-- `fade.patch`: the change, as a git diff against TranslucentTB `d4636e4` (2026-08-31).
+- `fade.patch`: the change, as a git diff against TranslucentTB `62276f0` (2026-11-24, version 2026.4). It also applies
+  to the older `d4636e4` (2026-08-31): the patched file is identical in both.
 - `XamlBlurBrush.cpp`: the full patched file (`ExplorerTAP/XamlBlurBrush.cpp`), if the patch no longer applies.
 - `settings.example.json`: the TranslucentTB settings used with it.
 
@@ -27,7 +28,7 @@ To change the curve, edit the `stops` table (offset from top, opacity).
    ```
    git clone https://github.com/TranslucentTB/TranslucentTB
    cd TranslucentTB
-   git checkout d4636e4
+   git checkout 62276f0
    git apply path\to\fade.patch
    ```
 2. Visual Studio 2026 → Visual Studio Installer → More → **Import configuration** → the repo's `.vsconfig`.
@@ -35,8 +36,10 @@ To change the curve, edit the `stops` table (offset from top, opacity).
 4. **Windows only:** the repo's `*/vcpkg-configuration.json` files are symlinks, and git usually checks them out as
    text files containing a path. Replace each one with a copy of `Common/vcpkg-configuration.json`, otherwise vcpkg
    fails with "Unexpected character".
-5. Build the package project (building the `.slnx` from the command line hits a circular-dependency error):
+5. Restore the NuGet packages once (2026.4 pulls the Windows SDK as a NuGet package), then build the package
+   project (building the `.slnx` itself from the command line hits a circular-dependency error):
    ```
+   msbuild TranslucentTB.slnx /t:restore /p:RestorePackagesConfig=true
    msbuild AppPackage\AppPackage.wapproj /restore /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=%CD%\ /p:RestorePackagesConfig=true /p:AppxPackageSigningEnabled=false /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly
    ```
 6. Turn on **Developer Mode** (Settings → System → Advanced), then register the build:
@@ -44,6 +47,8 @@ To change the curve, edit the `stops` table (offset from top, opacity).
    Add-AppxPackage -Register AppPackage\bin\x64\Release\AppxManifest.xml
    ```
    It installs as "TranslucentTB (Dev)", next to the Store version. Disable the Store version's autostart.
+   Only needed once: after a rebuild the registered files update in place, and registering again fails with
+   `0x80073CFB`.
 7. Restart Explorer, then start TranslucentTB (Dev). Explorer keeps the old blur code loaded until it restarts.
 
 Windows runs the app straight from that build folder, so don't delete or clean it. To rebuild, stop TranslucentTB
