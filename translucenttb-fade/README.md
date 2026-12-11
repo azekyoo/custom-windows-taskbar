@@ -54,4 +54,11 @@ To change the curve, edit the `stops` table (offset from top, opacity).
 Windows runs the app straight from that build folder, so don't delete or clean it. To rebuild, stop TranslucentTB
 first (it locks its own exe).
 
+## Keeping it working
+
+This build does not update itself, unlike the Store version. When TranslucentTB releases a new version, or a
+Windows update leaves the taskbar opaque or unblurred, check out the latest TranslucentTB release, apply the patch
+again and rebuild (steps 1 and 5), then restart Explorer. If `git apply` fails because upstream changed the file,
+copy the fade part of `XamlBlurBrush.cpp` by hand.
+
 TranslucentTB is GPL-3.0; this patch is under the same license.
